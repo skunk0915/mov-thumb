@@ -61,24 +61,42 @@ def process_videos_logic(folder, log_func, progress_func, check_stop_func=lambda
             error_count += 1
             continue
 
-        # Capture frame at 50%
-        timestamp = duration / 2
+        # Calculate 4 timestamps (20%, 40%, 60%, 80%)
+        timestamps = [duration * 0.2, duration * 0.4, duration * 0.6, duration * 0.8]
 
-        cmd = [
-            'ffmpeg',
-            '-ss', str(timestamp),
-            '-i', filepath,
+        # Construct ffmpeg command for 2x2 grid
+        # We input the file 4 times at different seek points
+        cmd = ['ffmpeg']
+        
+        # Add inputs
+        for ts in timestamps:
+            cmd.extend(['-ss', str(ts), '-i', filepath])
+        
+        # Construct Filter Complex
+        # 1. Scale each input to 640px width (maintain aspect ratio)
+        # 2. hstack (horizontal stack) for top and bottom rows
+        # 3. vstack (vertical stack) to combine rows
+        filter_complex = (
+            "[0:v]scale=640:-1[v0];[1:v]scale=640:-1[v1];[2:v]scale=640:-1[v2];[3:v]scale=640:-1[v3];"
+            "[v0][v1]hstack=inputs=2[top];"
+            "[v2][v3]hstack=inputs=2[bot];"
+            "[top][bot]vstack=inputs=2[out]"
+        )
+
+        cmd.extend([
+            '-filter_complex', filter_complex,
+            '-map', '[out]',
             '-vframes', '1',
             '-q:v', '2',
             '-y', 
             output_path
-        ]
+        ])
 
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
             log_func(f"[OK] 作成完了: {output_filename}")
             success_count += 1
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as e:
             log_func(f"[ERROR] 変換失敗: {filename}")
             error_count += 1
 
@@ -230,18 +248,21 @@ def run_cli():
 
 
 if __name__ == "__main__":
-    # Check for Tkinter
-    try:
-        import tkinter
-        HAS_TK = True
-    except ImportError:
-        HAS_TK = False
+    # Check for --gui flag
+    use_gui = "--gui" in sys.argv
 
-    if HAS_TK:
-        run_gui()
+    if use_gui:
+        try:
+            import tkinter
+            run_gui()
+        except ImportError:
+            print("[エラー] tkinterが見つかりません。CLIモードで実行します。")
+            run_cli()
+        except Exception as e:
+            print(f"[エラー] GUIの起動に失敗しました: {e}")
+            print("CLIモードで実行します。")
+            run_cli()
     else:
-        print("\n[注意] Tkinterモジュールが見つかりませんでした (GUI表示不可)。")
-        print("代わりにCLI(コマンドライン)モードで起動します。")
-        print("※ GUIを使用したい場合は 'brew install python-tk@3.13' を実行してください。\n")
+        # Default to CLI to avoid crashes on some macOS environments
         run_cli()
 
